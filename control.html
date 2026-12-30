@@ -5,24 +5,29 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ping Pong - Raqueta</title>
 <style>
-body{font-family:sans-serif;text-align:center;background:#111;color:#fff;padding:20px}
+body{font-family:sans-serif;text-align:center;background:#111;color:#fff;padding:20px;user-select:none;-webkit-user-select:none}
 button{font-size:1.6rem;padding:24px 32px;border:0;border-radius:16px;background:#e53935;color:#fff}
 </style>
 </head>
 <body>
-<h1>Tu raqueta</h1>
+<h1>Tu raqueta (v3)</h1>
 <p id="estado">Conectando...</p>
 <button id="activar" disabled>Activar sensores</button>
 <button id="centrar" hidden>Centrar raqueta</button>
-<p>Sujeta el celular como un control remoto: pantalla hacia arriba y la punta hacia la computadora. Apunta al centro y toca Centrar.</p>
+<p>Pantalla hacia arriba, punta hacia la computadora. Apunta al centro y toca Centrar.</p>
+<p>Golpea hacia arriba: topspin. Hacia abajo: corte. De lado: efecto lateral. Muy fuerte: remate.</p>
 <p>Sujeta bien el celular y no golpees cerca de personas u objetos.</p>
-
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const sala = new URLSearchParams(location.search).get('sala');
 const peer = new Peer();
-let conn, inclinacion = 0, ultimo = 0, giro = 0, centro = null, envio = 0;
+let conn, ultimo = 0, envio = 0, centro = null;
+let actual = { alfa: 0, beta: 0, gama: 0 };
+let historia = [];
+
+// Diferencia entre dos ángulos, entre -180 y 180
+const dif = (a, b) => ((a - b + 540) % 360) - 180;
 
 peer.on('open', () => {
   if (!sala) { $('estado').textContent = 'Falta el código: escanea el QR'; return; }
@@ -34,43 +39,60 @@ peer.on('open', () => {
 });
 peer.on('error', e => $('estado').textContent = 'Error: ' + e.type);
 
+function orientar(e) {
+  actual = { alfa: e.alpha || 0, beta: e.beta || 0, gama: e.gamma || 0 };
+  if (!centro) centro = actual;
+  const ahora = Date.now();
+  historia.push({ ...actual, t: ahora });
+  while (historia.length && ahora - historia[0].t > 300) historia.shift();
+  if (ahora - envio < 33 || ahora - ultimo < 250) return;
+  envio = ahora;
+  conn.send({ tipo: 'mover', x: Math.max(-1, Math.min(1, -dif(actual.alfa, centro.alfa) / 30)) });
+}
+
+function mover(e) {
+  const a = e.acceleration;
+  if (!a || a.x === null) return;
+  const fuerza = Math.hypot(a.x, a.y, a.z);
+  const ahora = Date.now();
+  if (fuerza < 5 || ahora - ultimo < 500) return;
+  ultimo = ahora;
+  const antes = historia.find(h => ahora - h.t < 150) || actual;
+  let maxima = fuerza;
+  const pico = ev => {
+    const p = ev.acceleration;
+    if (p) maxima = Math.max(maxima, Math.hypot(p.x, p.y, p.z));
+  };
+  addEventListener('devicemotion', pico);
+  // Espera un instante para saber hacia dónde fue el golpe
+  setTimeout(() => {
+    removeEventListener('devicemotion', pico);
+    conn.send({
+      tipo: 'golpe',
+      fuerza: maxima,
+      vertical: actual.beta - antes.beta,          // + hacia arriba
+      lateral: -dif(actual.alfa, antes.alfa),      // + hacia la derecha
+      giro: centro ? actual.gama - centro.gama : 0 // muñeca
+    });
+    if (navigator.vibrate) navigator.vibrate(60);
+  }, 80);
+}
+
 $('activar').onclick = async () => {
-  // iPhone exige pedir permiso al tocar un botón
   for (const S of [window.DeviceMotionEvent, window.DeviceOrientationEvent]) {
     if (S && S.requestPermission && await S.requestPermission() !== 'granted') {
       $('estado').textContent = 'Permiso denegado';
       return;
     }
   }
-  addEventListener('deviceorientation', e => {
-    giro = e.alpha || 0;
-    inclinacion = Math.round(e.gamma || 0);
-    if (centro === null) centro = giro;
-    if (Date.now() - envio < 33) return;
-    envio = Date.now();
-    // Diferencia con el centro, entre -180 y 180 grados
-    const dif = ((giro - centro + 540) % 360) - 180;
-    const x = Math.max(-1, Math.min(1, -dif / 30));
-    conn.send({ tipo: 'mover', x });
-  });
-  addEventListener('devicemotion', e => {
-    const a = e.acceleration;
-    if (!a || a.x === null) return;
-    const fuerza = Math.hypot(a.x, a.y, a.z);
-    const ahora = Date.now();
-    // Golpe: movimiento brusco, con pausa para no contarlo dos veces
-    if (fuerza > 5 && ahora - ultimo > 450) {
-      ultimo = ahora;
-      conn.send({ tipo: 'golpe', fuerza: Math.round(fuerza), inclinacion });
-      if (navigator.vibrate) navigator.vibrate(60);
-    }
-  });
-  $('estado').textContent = '¡Listo! Haz un golpe';
+  addEventListener('deviceorientation', orientar);
+  addEventListener('devicemotion', mover);
+  $('estado').textContent = '¡Listo! Haz un golpe para sacar';
   $('activar').hidden = true;
   $('centrar').hidden = false;
   if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
 };
-$('centrar').onclick = () => centro = giro;
+$('centrar').onclick = () => centro = actual;
 </script>
 </body>
 </html>
