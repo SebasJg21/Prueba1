@@ -13,6 +13,8 @@ button{font-size:1.6rem;padding:24px 32px;border:0;border-radius:16px;background
 <h1>Tu raqueta</h1>
 <p id="estado">Conectando...</p>
 <button id="activar" disabled>Activar sensores</button>
+<button id="centrar" hidden>Centrar raqueta</button>
+<p>Sujeta el celular como un control remoto: pantalla hacia arriba y la punta hacia la computadora. Apunta al centro y toca Centrar.</p>
 <p>Sujeta bien el celular y no golpees cerca de personas u objetos.</p>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -20,7 +22,7 @@ button{font-size:1.6rem;padding:24px 32px;border:0;border-radius:16px;background
 const $ = id => document.getElementById(id);
 const sala = new URLSearchParams(location.search).get('sala');
 const peer = new Peer();
-let conn, inclinacion = 0, ultimo = 0;
+let conn, inclinacion = 0, ultimo = 0, giro = 0, centro = null, envio = 0;
 
 peer.on('open', () => {
   if (!sala) { $('estado').textContent = 'Falta el código: escanea el QR'; return; }
@@ -40,22 +42,35 @@ $('activar').onclick = async () => {
       return;
     }
   }
-  addEventListener('deviceorientation', e => inclinacion = Math.round(e.gamma || 0));
+  addEventListener('deviceorientation', e => {
+    giro = e.alpha || 0;
+    inclinacion = Math.round(e.gamma || 0);
+    if (centro === null) centro = giro;
+    if (Date.now() - envio < 33) return;
+    envio = Date.now();
+    // Diferencia con el centro, entre -180 y 180 grados
+    const dif = ((giro - centro + 540) % 360) - 180;
+    const x = Math.max(-1, Math.min(1, -dif / 30));
+    conn.send({ tipo: 'mover', x });
+  });
   addEventListener('devicemotion', e => {
     const a = e.acceleration;
     if (!a || a.x === null) return;
     const fuerza = Math.hypot(a.x, a.y, a.z);
     const ahora = Date.now();
     // Golpe: movimiento brusco, con pausa para no contarlo dos veces
-    if (fuerza > 12 && ahora - ultimo > 400) {
+    if (fuerza > 5 && ahora - ultimo > 450) {
       ultimo = ahora;
-      conn.send({ fuerza: Math.round(fuerza), inclinacion });
+      conn.send({ tipo: 'golpe', fuerza: Math.round(fuerza), inclinacion });
       if (navigator.vibrate) navigator.vibrate(60);
     }
   });
   $('estado').textContent = '¡Listo! Haz un golpe';
   $('activar').hidden = true;
+  $('centrar').hidden = false;
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
 };
+$('centrar').onclick = () => centro = giro;
 </script>
 </body>
 </html>

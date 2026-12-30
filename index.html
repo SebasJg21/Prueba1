@@ -7,7 +7,8 @@
 <style>
 body{font-family:sans-serif;text-align:center;background:#0b3d2e;color:#fff}
 #qr{display:inline-block;background:#fff;padding:12px}
-#golpe{font-size:3rem;margin:20px}
+#golpe{font-size:1.6rem;margin:10px}
+canvas{width:100%;max-width:700px;background:#072a20;border-radius:12px}
 a{color:#ffd54a}
 </style>
 </head>
@@ -16,7 +17,8 @@ a{color:#ffd54a}
 <p id="estado">Creando sala...</p>
 <div id="qr"></div>
 <p><a id="enlace" target="_blank"></a></p>
-<div id="golpe">Esperando golpe</div>
+<div id="golpe">Tú 0 - 0 PC</div>
+<canvas id="mesa" width="700" height="520"></canvas>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -35,12 +37,123 @@ peer.on('open', () => {
 });
 
 peer.on('connection', conn => {
-  conn.on('open', () => $('estado').textContent = 'Raqueta conectada');
-  conn.on('data', d => {
-    $('golpe').textContent = 'Golpe: fuerza ' + d.fuerza + ', inclinación ' + d.inclinacion + '°';
+  conn.on('open', () => {
+    $('estado').textContent = 'Raqueta conectada: haz un golpe para sacar';
+    $('qr').hidden = true;
+    $('enlace').hidden = true;
   });
-  conn.on('close', () => $('estado').textContent = 'Raqueta desconectada');
+  conn.on('data', d => {
+    if (d.tipo === 'mover') jugador = d.x;
+    if (d.tipo === 'golpe') golpear(d.fuerza);
+  });
+  conn.on('close', () => {
+    $('estado').textContent = 'Raqueta desconectada';
+    $('qr').hidden = false;
+    $('enlace').hidden = false;
+  });
 });
+
+// ---- Juego ----
+// x: de -1 (izquierda) a 1 (derecha). y: 0 (fondo, PC) a 1 (tu lado)
+const lienzo = $('mesa'), g = lienzo.getContext('2d');
+let jugador = 0, pc = 0, puntos = [0, 0], enJuego = false;
+let bola = { x: 0, y: 1, vx: 0, vy: 0 };
+let swing = { hora: 0, fuerza: 0 };
+
+function golpear(fuerza) {
+  swing = { hora: performance.now(), fuerza };
+  if (!enJuego) {
+    if (Math.max(...puntos) >= 11 && Math.abs(puntos[0] - puntos[1]) >= 2) puntos = [0, 0];
+    bola = { x: jugador * 0.8, y: 0.95, vx: (Math.random() - 0.5) * 0.4, vy: -0.6 };
+    enJuego = true;
+    swing.hora = 0;
+    marcador();
+  }
+}
+
+function marcador() {
+  let texto = 'Tú ' + puntos[0] + ' - ' + puntos[1] + ' PC';
+  if (Math.max(...puntos) >= 11 && Math.abs(puntos[0] - puntos[1]) >= 2)
+    texto += puntos[0] > puntos[1] ? ' | ¡Ganaste!' : ' | Ganó la PC';
+  $('golpe').textContent = texto;
+}
+
+function punto(quien) {
+  puntos[quien]++;
+  enJuego = false;
+  marcador();
+}
+
+function actualizar(dt) {
+  // La PC sigue la pelota con velocidad limitada
+  const paso = 0.55 * dt;
+  pc += Math.max(-paso, Math.min(paso, (enJuego ? bola.x : 0) - pc));
+  if (!enJuego) return;
+  bola.x += bola.vx * dt;
+  bola.y += bola.vy * dt;
+  if (Math.abs(bola.x) > 1) { bola.x = Math.sign(bola.x); bola.vx *= -1; }
+
+  // Tu golpe
+  if (bola.vy > 0 && bola.y > 0.78 && bola.y < 1.1 &&
+      performance.now() - swing.hora < 300 && Math.abs(bola.x - jugador) < 0.4) {
+    bola.vy = -Math.min(1.3, 0.55 + swing.fuerza / 50);
+    bola.vx = (bola.x - jugador) * 1.8 + jugador * 0.3;
+    swing.hora = 0;
+  }
+  // Golpe de la PC
+  if (bola.vy < 0 && bola.y <= 0.05) {
+    if (Math.abs(bola.x - pc) < 0.25) {
+      bola.vy = 0.6 + Math.random() * 0.2;
+      bola.vx = (Math.random() - 0.5) * 0.9;
+    } else if (bola.y < -0.08) punto(0);
+  }
+  if (bola.y > 1.15) punto(1);
+}
+
+// Convierte coordenadas de la mesa a la pantalla (perspectiva)
+function punt(x, y) {
+  return [350 + x * (150 + 150 * y), 80 + 360 * y];
+}
+
+function linea(x1, y1, x2, y2) {
+  g.beginPath();
+  g.moveTo(...punt(x1, y1));
+  g.lineTo(...punt(x2, y2));
+  g.stroke();
+}
+
+function circulo(x, y, r, color) {
+  g.fillStyle = color;
+  g.beginPath();
+  g.arc(...punt(x, y), r, 0, Math.PI * 2);
+  g.fill();
+}
+
+function dibujar() {
+  g.clearRect(0, 0, 700, 520);
+  g.fillStyle = '#1565c0';
+  g.beginPath();
+  [[-1, 0], [1, 0], [1, 1], [-1, 1]].forEach(p => g.lineTo(...punt(...p)));
+  g.fill();
+  g.strokeStyle = '#fff';
+  g.lineWidth = 3;
+  linea(-1, 0, 1, 0); linea(-1, 1, 1, 1);
+  linea(-1, 0, -1, 1); linea(1, 0, 1, 1); linea(0, 0, 0, 1);
+  g.lineWidth = 8;
+  linea(-1.05, 0.5, 1.05, 0.5);
+  circulo(pc, 0, 22, '#333');
+  if (enJuego) circulo(bola.x, bola.y, 6 + 7 * Math.max(0, bola.y), '#ffd54a');
+  circulo(jugador, 1, 42, 'rgba(229,57,53,0.85)');
+}
+
+let antes = performance.now();
+function ciclo(ahora) {
+  actualizar(Math.min(0.05, (ahora - antes) / 1000));
+  antes = ahora;
+  dibujar();
+  requestAnimationFrame(ciclo);
+}
+requestAnimationFrame(ciclo);
 
 peer.on('error', e => $('estado').textContent = 'Error: ' + e.type);
 </script>
