@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ping Pong - Pantalla</title>
+<style>
+body{font-family:sans-serif;text-align:center;background:#0b3d2e;color:#fff}
+#qr{display:inline-block;background:#fff;padding:12px}
+#golpe{font-size:3rem;margin:20px}
+a{color:#ffd54a}
+</style>
+</head>
+<body>
+<h1>Ping Pong</h1>
+<p id="estado">Creando sala...</p>
+<div id="qr"></div>
+<p><a id="enlace" target="_blank"></a></p>
+<div id="golpe">Esperando golpe</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+// Código de sala aleatorio
+const sala = Math.random().toString(36).slice(2, 8);
+const peer = new Peer('pingpong-' + sala);
+
+peer.on('open', () => {
+  const url = new URL('control.html?sala=' + sala, location.href).href;
+  new QRCode($('qr'), url);
+  $('enlace').textContent = url;
+  $('enlace').href = url;
+  $('estado').textContent = 'Escanea el código con tu celular';
+});
+
+peer.on('connection', conn => {
+  conn.on('open', () => $('estado').textContent = 'Raqueta conectada');
+  conn.on('data', d => {
+    $('golpe').textContent = 'Golpe: fuerza ' + d.fuerza + ', inclinación ' + d.inclinacion + '°';
+  });
+  conn.on('close', () => $('estado').textContent = 'Raqueta desconectada');
+});
+
+peer.on('error', e => $('estado').textContent = 'Error: ' + e.type);
+</script>
+</body>
+</html>
